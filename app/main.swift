@@ -167,6 +167,14 @@ final class Store: ObservableObject {
     @Published var christmas = UserDefaults.standard.bool(forKey: "christmas") {
         didSet { UserDefaults.standard.set(christmas, forKey: "christmas") }
     }
+    /// Turns Christmas mode on when the season starts and off when it ends. Only the change of season acts,
+    /// so a click on the snowflake holds until the next one. Tests skip it: they share your saved settings.
+    func followSeason(_ now: Date = Date()) {
+        let season = isChristmasSeason(now)
+        guard !testMode, season != UserDefaults.standard.bool(forKey: "christmasSeason") else { return }
+        UserDefaults.standard.set(season, forKey: "christmasSeason")
+        christmas = season
+    }
     var held: [String: NWConnection] = [:]  // ask id -> the hook request waiting for your click
     @Published var openId: String?  // agent shown in the big live view
     @Published var pickedAction: String?  // action picked in that view (nil = follow the latest)
@@ -927,7 +935,13 @@ struct Blob: View {
     }
 }
 
-// MARK: - Christmas mode (snowflake button in the header)
+// MARK: - Christmas mode (on by itself in season; snowflake button in the header)
+
+/// 1 December to 6 January, in local time.
+func isChristmasSeason(_ date: Date) -> Bool {
+    let d = Calendar(identifier: .gregorian).dateComponents([.month, .day], from: date)
+    return d.month == 12 || (d.month == 1 && d.day! <= 6)
+}
 
 struct ChristmasKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
@@ -1562,12 +1576,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.becomesKeyOnlyIfNeeded = true
         panel.delegate = self
         panel.contentView = NSHostingView(rootView: Root(store: store) { [weak self] size in self?.fit(size) })
+        store.followSeason()
         placeAtStart()
         panel.orderFrontRegardless()
 
         server = Server(store: store)
         do { try server.start() } catch { NSLog("agent-huddle: server failed: \(error)"); NSApp.terminate(nil) }
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.store.tidy() }
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            self?.store.tidy()
+            self?.store.followSeason()
+        }
         tailTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.store.pollTranscripts() }
 
         for sig in [SIGTERM, SIGINT] {  // launchd stops us with SIGTERM: clean up server.json first
